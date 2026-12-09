@@ -16,6 +16,7 @@ pub type ParseError {
 }
 
 pub type Parser {
+  /// `tokens` are the tokens not yet consumed; `position` counts consumed ones.
   Parser(tokens: List(TokenWithPosition), position: Int)
 }
 
@@ -412,33 +413,20 @@ fn parse_name_with_position(
   }
 }
 
+// `tokens` holds only the tokens not yet consumed. Indexing into the full
+// list instead made every lookup walk from the start: O(n^2) per query.
 fn peek_token(parser: Parser) -> Result(TokenWithPosition, Nil) {
-  get_token_at(parser.tokens, parser.position)
-}
-
-fn consume_token(parser: Parser) -> Result(#(TokenWithPosition, Parser), Nil) {
-  case get_token_at(parser.tokens, parser.position) {
-    Ok(token) -> Ok(#(token, Parser(..parser, position: parser.position + 1)))
-    Error(_) -> Error(Nil)
+  case parser.tokens {
+    [first, ..] -> Ok(first)
+    [] -> Error(Nil)
   }
 }
 
-fn get_token_at(
-  tokens: List(TokenWithPosition),
-  index: Int,
-) -> Result(TokenWithPosition, Nil) {
-  get_token_at_helper(tokens, index, 0)
-}
-
-fn get_token_at_helper(
-  tokens: List(TokenWithPosition),
-  target_index: Int,
-  current_index: Int,
-) -> Result(TokenWithPosition, Nil) {
-  case tokens {
+fn consume_token(parser: Parser) -> Result(#(TokenWithPosition, Parser), Nil) {
+  case parser.tokens {
+    [first, ..rest] ->
+      Ok(#(first, Parser(tokens: rest, position: parser.position + 1)))
     [] -> Error(Nil)
-    [first, ..] if current_index == target_index -> Ok(first)
-    [_, ..rest] -> get_token_at_helper(rest, target_index, current_index + 1)
   }
 }
 

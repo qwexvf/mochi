@@ -26,6 +26,9 @@
   called) or input object types (missing, unknown or mistyped fields were
   accepted). List variables lost their coerced items, rejected `null` items,
   and a single value was not wrapped in a list.
+- Parsing took time quadratic in the number of tokens, because each token
+  lookup walked the token list from the start. A 32,000-token query took
+  about 15 s; it now takes about 30 ms.
 
 ## 3.0.0
 
