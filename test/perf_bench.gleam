@@ -79,7 +79,8 @@ fn fmt_ns(ns: Int) -> String {
 }
 
 @target(erlang)
-const sample_query = "
+const sample_query =
+  "
 query LargeBenchQuery($id: ID!, $limit: Int = 50, $cursor: String) {
   user(id: $id) {
     id
@@ -667,7 +668,8 @@ pub fn json_pretty_before_after_test() {
 const small_query = "{ users { id name email posts { id title } } }"
 
 @target(erlang)
-const big_query = "
+const big_query =
+  "
 query Big {
   users(limit: 100, offset: 0, orderBy: NAME, status: ACTIVE) {
     id name email phone address city country zip
