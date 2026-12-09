@@ -23,6 +23,9 @@ pub type SecurityConfig {
     /// Fields after expanding every fragment spread. Bounds the work of
     /// queries that reuse fragments to grow exponentially.
     max_fields: Option(Int),
+    /// False rejects queries that select `__schema` or `__type`, hiding the
+    /// schema from clients. `__typename` stays allowed.
+    allow_introspection: Bool,
   )
 }
 
@@ -34,6 +37,7 @@ pub fn default_config() -> SecurityConfig {
     max_aliases: Some(50),
     max_root_fields: Some(20),
     max_fields: Some(5000),
+    allow_introspection: True,
   )
 }
 
@@ -45,6 +49,7 @@ pub fn no_limits() -> SecurityConfig {
     max_aliases: None,
     max_root_fields: None,
     max_fields: None,
+    allow_introspection: True,
   )
 }
 
@@ -59,6 +64,7 @@ pub type SecurityError {
   RootFieldLimitExceeded(count: Int, max: Int)
   FieldLimitExceeded(count: Int, max: Int)
   FragmentCycle
+  IntrospectionDisabled
 }
 
 pub fn error_message(error: SecurityError) -> String {
@@ -89,6 +95,7 @@ pub fn error_message(error: SecurityError) -> String {
       <> " fields after expanding fragments, exceeding maximum of "
       <> int.to_string(max)
     FragmentCycle -> "Query contains a fragment cycle"
+    IntrospectionDisabled -> "Introspection is disabled"
   }
 }
 
@@ -151,6 +158,14 @@ pub fn validate(
     expanded_field_count(document)
     |> result.replace_error(FragmentCycle),
   )
+  use _ <- result.try(case config.allow_introspection {
+    False ->
+      case uses_introspection(document) {
+        True -> Error(IntrospectionDisabled)
+        False -> Ok(Nil)
+      }
+    True -> Ok(Nil)
+  })
   use _ <- result.try(case config.max_fields {
     Some(max) if field_count > max -> Error(FieldLimitExceeded(field_count, max))
     _ -> Ok(Nil)
@@ -446,4 +461,33 @@ fn fragment_size(
         }
       }
   }
+}
+
+// Every operation and fragment is scanned directly, so no spread needs
+// expanding.
+fn uses_introspection(document: ast.Document) -> Bool {
+  list.any(document.definitions, fn(def) {
+    case def {
+      ast.OperationDefinition(op) ->
+        selects_introspection(get_operation_selection_set(op))
+      ast.FragmentDefinition(fragment) ->
+        selects_introspection(fragment.selection_set)
+    }
+  })
+}
+
+fn selects_introspection(selection_set: ast.SelectionSet) -> Bool {
+  list.any(selection_set.selections, fn(selection) {
+    case selection {
+      ast.FieldSelection(field) ->
+        field.name == "__schema"
+        || field.name == "__type"
+        || case field.selection_set {
+          Some(inner) -> selects_introspection(inner)
+          None -> False
+        }
+      ast.FragmentSpread(_) -> False
+      ast.InlineFragment(inline) -> selects_introspection(inline.selection_set)
+    }
+  })
 }

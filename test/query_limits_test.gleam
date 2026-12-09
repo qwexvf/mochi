@@ -160,3 +160,28 @@ pub fn expanded_field_count_is_linear_test() {
     )
   security.expanded_field_count(doc) |> should.equal(Ok(5))
 }
+
+pub fn introspection_can_be_disabled_test() {
+  let locked =
+    node_schema()
+    |> schema.with_security(
+      security.SecurityConfig(
+        ..security.default_config(),
+        allow_introspection: False,
+      ),
+    )
+  executor.execute_query(locked, "{ __schema { types { name } } }") |> rejected
+  executor.execute_query(
+    locked,
+    "{ node { ...T } } fragment T on Node { __type(name: \"Node\") { name } }",
+  )
+  |> rejected
+  let result = executor.execute_query(locked, "{ node { __typename } }")
+  list.is_empty(result.errors) |> should.be_true
+}
+
+pub fn introspection_is_allowed_by_default_test() {
+  let result =
+    executor.execute_query(node_schema(), "{ __schema { types { name } } }")
+  list.is_empty(result.errors) |> should.be_true
+}

@@ -57,6 +57,7 @@ pub fn depth_limit_validation_test() {
       max_aliases: None,
       max_root_fields: None,
       max_fields: None,
+      allow_introspection: True,
     )
   let result2 = security.validate(doc, permissive_config)
   should.be_ok(result2)
@@ -69,6 +70,7 @@ pub fn depth_limit_validation_test() {
       max_aliases: None,
       max_root_fields: None,
       max_fields: None,
+      allow_introspection: True,
     )
   let result3 = security.validate(doc, strict_config)
   should.be_error(result3)
@@ -86,6 +88,7 @@ pub fn complexity_limit_validation_test() {
       max_aliases: None,
       max_root_fields: None,
       max_fields: None,
+      allow_introspection: True,
     )
 
   let result = security.validate(doc, strict_config)
@@ -145,6 +148,7 @@ pub fn fragment_spread_depth_limit_test() {
       max_aliases: None,
       max_root_fields: None,
       max_fields: None,
+      allow_introspection: True,
     )
   // depth = root(1) + a(2) + b(3) + c(4) + spread(5) + d(6) + e(7) + f leaf
   // should exceed max_depth: 5
@@ -164,6 +168,7 @@ pub fn alias_limit_validation_test() {
       max_aliases: Some(3),
       max_root_fields: None,
       max_fields: None,
+      allow_introspection: True,
     )
   let result = security.validate(doc, strict_config)
   should.be_error(result)
@@ -179,6 +184,7 @@ pub fn root_field_limit_validation_test() {
       max_aliases: None,
       max_root_fields: Some(2),
       max_fields: None,
+      allow_introspection: True,
     )
   let result = security.validate(doc, strict_config)
   should.be_error(result)
@@ -193,6 +199,7 @@ pub fn all_limits_pass_test() {
       max_aliases: Some(10),
       max_root_fields: Some(10),
       max_fields: None,
+      allow_introspection: True,
     )
   let result = security.validate(doc, config)
   should.be_ok(result)

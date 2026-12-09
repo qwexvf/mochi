@@ -6,7 +6,9 @@
 
 - Query limits are on by default. `Schema` has a new `security` field, set to
   `security.default_config()` by `query.build` and `schema.schema()`. Change it
-  with `schema.with_security`. `SecurityConfig` has a new `max_fields` field.
+  with `schema.with_security`. `SecurityConfig` has new `max_fields` and
+  `allow_introspection` fields; set the latter to `False` to reject
+  `__schema` and `__type` queries.
 - `execute_query`, `execute_query_with_variables`, `mochi.execute` and batch
   requests now validate the query. Before, only `execute_query_with_context`
   did, so queries with unknown directives or unused variables, which the spec
@@ -29,6 +31,10 @@
 - Parsing took time quadratic in the number of tokens, because each token
   lookup walked the token list from the start. A 32,000-token query took
   about 15 s; it now takes about 30 ms.
+- When the document cache was full it stopped caching for good. It now starts
+  over, and skips queries over 64 KiB.
+- A crashed request in a parallel batch made the caller wait 30 s and then
+  return a raw Erlang tuple. Crashes and timeouts are now errors in the result.
 
 ## 3.0.0
 
