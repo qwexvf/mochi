@@ -453,39 +453,28 @@ fn check_value_against_schema_type(
   field_type: schema.FieldType,
   schema_def: schema.Schema,
 ) -> Result(Dynamic, String) {
-  case field_type {
-    schema.NonNull(inner) ->
-      case is_null_value(value) {
-        True -> Error("Expected non-null value but got null")
-        False -> check_value_against_schema_type(value, inner, schema_def)
-      }
-    schema.List(inner) ->
+  case field_type, is_null_value(value) {
+    schema.NonNull(_), True -> Error("Expected non-null value but got null")
+    schema.NonNull(inner), False ->
+      check_value_against_schema_type(value, inner, schema_def)
+    _, True -> Ok(value)
+    schema.List(inner), False ->
       case decode.run(value, decode.list(decode.dynamic)) {
-        Ok(items) -> {
-          let results =
-            list.index_map(items, fn(item, idx) {
-              check_value_against_schema_type(item, inner, schema_def)
-              |> result.map_error(fn(msg) {
-                "At index " <> int.to_string(idx) <> ": " <> msg
-              })
+        Ok(items) ->
+          list.index_map(items, fn(item, idx) {
+            check_value_against_schema_type(item, inner, schema_def)
+            |> result.map_error(fn(msg) {
+              "At index " <> int.to_string(idx) <> ": " <> msg
             })
-          let errors =
-            list.filter_map(results, fn(r) {
-              case r {
-                Ok(_) -> Error(Nil)
-                Error(msg) -> Ok(msg)
-              }
-            })
-          case errors {
-            [] -> Ok(value)
-            [first, ..] -> Error(first)
-          }
-        }
+          })
+          |> result.all
+          |> result.map(types.to_dynamic)
         Error(_) ->
-          // Single item coercion to list — allowed per spec
+          // A single value is coerced to a list of one, per spec
           check_value_against_schema_type(value, inner, schema_def)
+          |> result.map(fn(item) { types.to_dynamic([item]) })
       }
-    schema.Named(type_name) ->
+    schema.Named(type_name), False ->
       check_named_type_value(value, type_name, schema_def)
   }
 }
@@ -548,14 +537,56 @@ fn check_named_type_value(
               }
             Error(_) -> Error("Expected enum value for " <> type_name)
           }
-        Ok(schema.InputObjectTypeDef(_)) ->
-          // For input objects, trust the Dynamic — deep validation is handled by input_coercion
-          Ok(value)
-        Ok(schema.ScalarTypeDef(_)) ->
-          // Custom scalars — trust the value
-          Ok(value)
-        _ -> Ok(value)
+        Ok(schema.InputObjectTypeDef(input)) ->
+          check_input_object_value(value, input, schema_def)
+        Ok(schema.ScalarTypeDef(scalar)) -> scalar.parse_value(value)
+        _ -> Error("Unknown input type " <> type_name)
       }
+  }
+}
+
+fn check_input_object_value(
+  value: Dynamic,
+  input: schema.InputObjectType,
+  schema_def: schema.Schema,
+) -> Result(Dynamic, String) {
+  case decode.run(value, decode.dict(decode.string, decode.dynamic)) {
+    Error(_) -> Error("Expected input object " <> input.name)
+    Ok(given) -> {
+      let unknown =
+        list.find(dict.keys(given), fn(key) { !dict.has_key(input.fields, key) })
+      case unknown {
+        Ok(key) ->
+          Error(
+            "Field \""
+            <> key
+            <> "\" is not defined by input type "
+            <> input.name,
+          )
+        Error(_) ->
+          dict.fold(input.fields, Ok(given), fn(acc, name, field) {
+            use checked <- result.try(acc)
+            case dict.get(given, name), field.default_value {
+              Ok(v), _ ->
+                check_value_against_schema_type(v, field.field_type, schema_def)
+                |> result.map(fn(v) { dict.insert(checked, name, v) })
+                |> result.map_error(fn(e) {
+                  input.name <> "." <> name <> ": " <> e
+                })
+              Error(_), Some(default) -> Ok(dict.insert(checked, name, default))
+              Error(_), None ->
+                case field.field_type {
+                  schema.NonNull(_) ->
+                    Error(
+                      "Missing required field " <> input.name <> "." <> name,
+                    )
+                  _ -> Ok(checked)
+                }
+            }
+          })
+          |> result.map(types.to_dynamic)
+      }
+    }
   }
 }
 

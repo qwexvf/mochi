@@ -22,6 +22,10 @@
   exponential time.
 - The validator rejected fragments on interface and union types, and reported
   variables used only in directive arguments as unused.
+- Variables were not checked against custom scalars (`parse_value` was never
+  called) or input object types (missing, unknown or mistyped fields were
+  accepted). List variables lost their coerced items, rejected `null` items,
+  and a single value was not wrapped in a list.
 
 ## 3.0.0
 
