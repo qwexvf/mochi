@@ -2384,9 +2384,12 @@ fn parse_error_result(error: parser.ParseError) -> ExecutionResult {
   validation_error_at("Parse error: " <> format_parse_error(error), [], loc)
 }
 
-// Limits run before validation: validation also expands fragment spreads,
-// and the limits are what bound that work.
-fn check_document(
+/// Check an already parsed document against the schema's limits, then
+/// validate it. `prepare` does this for query strings.
+///
+/// Limits run first: validation also expands fragment spreads, and the
+/// limits are what bound that work.
+pub fn check_document(
   schema_def: schema.Schema,
   document: ast.Document,
 ) -> Result(ast.Document, List(ExecutionError)) {
