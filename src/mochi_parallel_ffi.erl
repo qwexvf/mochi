@@ -1,25 +1,26 @@
-%% mochi_parallel_ffi.erl
-%% Parallel map implementation using Erlang process spawning.
-%% Used by mochi/batch.gleam to execute batch requests concurrently.
+%% Parallel map used by mochi/batch.gleam to run batch requests concurrently.
 -module(mochi_parallel_ffi).
--export([parallel_map/1]).
+-export([parallel_map/2]).
 
-%% Execute a list of zero-argument functions in parallel and collect results
-%% in the original order. Each function is spawned as a separate Erlang process.
-parallel_map(Fns) ->
-    Parent = self(),
-    Refs = lists:map(fun(Fn) ->
-        Ref = make_ref(),
-        spawn(fun() ->
-            Result = Fn(),
-            Parent ! {Ref, Result}
-        end),
-        Ref
-    end, Fns),
-    lists:map(fun(Ref) ->
-        receive
-            {Ref, Result} -> Result
-        after 30000 ->
-            {error, <<"parallel_map timeout">>}
-        end
-    end, Refs).
+%% Run zero-argument functions in parallel and return, in input order,
+%% {ok, Result} or {error, Reason}. Workers are monitored so a crash becomes
+%% an error instead of a silent hang, and all of them share one deadline so
+%% N stuck requests do not wait N times the timeout.
+parallel_map(Fns, TimeoutMs) ->
+    Deadline = erlang:monotonic_time(millisecond) + TimeoutMs,
+    Workers = [spawn_monitor(fun() -> exit({mochi_result, Fn()}) end)
+               || Fn <- Fns],
+    [collect(Worker, Deadline) || Worker <- Workers].
+
+collect({Pid, Monitor}, Deadline) ->
+    Remaining = max(0, Deadline - erlang:monotonic_time(millisecond)),
+    receive
+        {'DOWN', Monitor, process, Pid, {mochi_result, Result}} ->
+            {ok, Result};
+        {'DOWN', Monitor, process, Pid, _Reason} ->
+            {error, <<"request crashed">>}
+    after Remaining ->
+        erlang:demonitor(Monitor, [flush]),
+        exit(Pid, kill),
+        {error, <<"request timed out">>}
+    end.

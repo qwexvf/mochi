@@ -12,10 +12,15 @@ import mochi/executor.{type ExecutionResult}
 import mochi/internal/ast
 import mochi/schema.{type ExecutionContext, type Schema}
 
-/// Execute a list of zero-argument functions in parallel using Erlang processes.
-/// Results are returned in the same order as the input functions.
+/// Run zero-argument functions in parallel, one process each. Results come
+/// back in input order; a crash or the shared timeout gives an Error.
 @external(erlang, "mochi_parallel_ffi", "parallel_map")
-fn do_parallel_map(fns: List(fn() -> a)) -> List(a)
+fn do_parallel_map(
+  fns: List(fn() -> a),
+  timeout_ms: Int,
+) -> List(Result(a, String))
+
+const parallel_timeout_ms = 30_000
 
 // ============================================================================
 // Types
@@ -271,7 +276,18 @@ fn execute_batch_internal(
       |> list.map(fn(req) {
         fn() { execute_single_request(schema_def, req, ctx) }
       })
-      |> do_parallel_map
+      |> do_parallel_map(parallel_timeout_ms)
+      |> list.map(fn(outcome) {
+        case outcome {
+          Ok(result) -> result
+          Error(reason) ->
+            executor.ExecutionResult(
+              data: None,
+              errors: [executor.ResolverError(reason, [], location: None)],
+              deferred: [],
+            )
+        }
+      })
 
     False ->
       // Sequential execution with optional early termination on error.
