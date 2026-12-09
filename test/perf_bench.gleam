@@ -10,6 +10,7 @@
 //// current production code on identical inputs.
 
 @target(erlang)
+import gleam/bit_array
 import gleam/dict
 @target(erlang)
 import gleam/dynamic.{type Dynamic}
@@ -146,9 +147,7 @@ query LargeBenchQuery($id: ID!, $limit: Int = 50, $cursor: String) {
 @target(erlang)
 pub fn lexer_tokenize_bench_test() {
   io.println("\nlexer.tokenize")
-  io.println(
-    "  query bytes = " <> int.to_string(string.byte_size(sample_query)),
-  )
+  io.println("  query bytes = " <> int.to_string(utf8_bytes(sample_query)))
   // warmup
   let _ = lexer.tokenize(sample_query)
   time_ns("tokenize     ", 1000, fn() { lexer.tokenize(sample_query) })
@@ -238,7 +237,7 @@ pub fn json_encode_bench_test() {
   let payload = build_sample_response()
   // warmup + size print
   let assert Ok(out) = json.encode(payload)
-  io.println("  output bytes = " <> int.to_string(string.byte_size(out)))
+  io.println("  output bytes = " <> int.to_string(utf8_bytes(out)))
   time_ns("encode       ", 200, fn() { json.encode(payload) })
 }
 
@@ -247,7 +246,7 @@ pub fn json_pretty_bench_test() {
   io.println("\njson.encode_pretty (same payload, indent=2)")
   let payload = build_sample_response()
   let assert Ok(out) = json.encode_pretty(payload, 2)
-  io.println("  output bytes = " <> int.to_string(string.byte_size(out)))
+  io.println("  output bytes = " <> int.to_string(utf8_bytes(out)))
   time_ns("encode_pretty", 200, fn() { json.encode_pretty(payload, 2) })
 }
 
@@ -618,7 +617,7 @@ fn old_tokenize_loop(s: OldState, acc: List(OldTok)) -> List(OldTok) {
 pub fn lexer_before_after_test() {
   io.println(
     "\nlexer.tokenize  before/after on "
-    <> int.to_string(string.byte_size(sample_query))
+    <> int.to_string(utf8_bytes(sample_query))
     <> "-byte query",
   )
   let _ = old_tokenize(sample_query)
@@ -765,7 +764,7 @@ fn bench_one(label: String, query: String) {
     "\ncache hit vs re-parse — "
     <> label
     <> " ("
-    <> int.to_string(string.byte_size(query))
+    <> int.to_string(utf8_bytes(query))
     <> " bytes)",
   )
   let _ = parser.parse(query)
@@ -786,4 +785,8 @@ fn bench_one(label: String, query: String) {
     let assert Ok(d) = document_cache.get(cache, query)
     d
   })
+}
+
+fn utf8_bytes(s: String) -> Int {
+  bit_array.byte_size(bit_array.from_string(s))
 }
