@@ -18,6 +18,10 @@
 
 ### Fixed
 
+- A field without a resolver returned its whole value from the parent and
+  ignored the client's selection, so every key of a nested object reached the
+  response (relay connections, payload types, plain maps). Such values now go
+  through the same path as resolver results.
 - A fragment that spreads itself (`fragment A on T { ...A }`) made execution
   loop forever.
 - Fragments that spread each other twice made validation and execution take

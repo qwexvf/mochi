@@ -30,6 +30,16 @@ fn user_to_dynamic(u: User) -> Dynamic {
   ])
 }
 
+fn decode_user(value: Dynamic) -> Result(User, String) {
+  let decoder = {
+    use id <- decode.field("id", decode.string)
+    use name <- decode.field("name", decode.string)
+    use email <- decode.field("email", decode.string)
+    decode.success(User(id, name, email))
+  }
+  decode.run(value, decoder) |> result.replace_error("not a User")
+}
+
 fn default_ctx() -> schema.ExecutionContext {
   schema.execution_context(types.to_dynamic(dict.new()))
 }
@@ -42,7 +52,7 @@ fn build_mutation_schema(
     |> types.id("id", fn(u: User) { u.id })
     |> types.string("name", fn(u: User) { u.name })
     |> types.string("email", fn(u: User) { u.email })
-    |> types.build(fn(_) { Ok(User("", "", "")) })
+    |> types.build(decode_user)
 
   let #(create_user_payload, vm_type) =
     payload.payload_types("CreateUser", "User")

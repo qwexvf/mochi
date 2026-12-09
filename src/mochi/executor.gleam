@@ -1485,12 +1485,23 @@ fn execute_regular_field(
             field.directives,
           )
         None, None ->
-          resolve_from_parent(
-            field_context.parent_value,
-            field.name,
-            response_name,
-            field_path,
-          )
+          case field_from_parent(field_context.parent_value, field.name) {
+            // The value goes through the same path as a resolver's result,
+            // so the client's sub-selection applies. Returning it as is sent
+            // every key of a nested object.
+            Ok(value) ->
+              handle_resolved_value(
+                context,
+                field,
+                field_def,
+                field_args,
+                response_name,
+                field_path,
+                value,
+              )
+            Error(Nil) ->
+              resolver_error("No resolver and no parent value", field_path)
+          }
       }
     }
     Error(coercion_error) ->
@@ -2131,25 +2142,18 @@ fn require_object_type(
   }
 }
 
-fn resolve_from_parent(
+fn field_from_parent(
   parent: Option(Dynamic),
   field_name: String,
-  response_name: String,
-  field_path: List(String),
-) -> ExecutionResult {
-  parent
-  |> option.map(fn(p) {
-    case decode.run(p, decode.dict(decode.string, decode.dynamic)) {
-      Ok(d) ->
-        case dict.get(d, field_name) {
-          Ok(value) -> ok_result(make_field(response_name, value))
-          Error(_) ->
-            ok_result(make_field(response_name, types.to_dynamic(Nil)))
-        }
-      Error(_) -> ok_result(make_field(response_name, types.to_dynamic(Nil)))
-    }
-  })
-  |> option.unwrap(resolver_error("No resolver and no parent value", field_path))
+) -> Result(Dynamic, Nil) {
+  case parent {
+    None -> Error(Nil)
+    Some(p) ->
+      case decode.run(p, decode.at([field_name], decode.dynamic)) {
+        Ok(value) -> Ok(value)
+        Error(_) -> Ok(types.to_dynamic(Nil))
+      }
+  }
 }
 
 fn get_field_type_definition(

@@ -443,7 +443,7 @@ pub fn scalar_field_type_kind_test() {
   let result =
     executor.execute_query(
       test_schema,
-      "{ __type(name: \"User\") { fields { name type { kind name } } } }",
+      "{ __type(name: \"User\") { fields { name type { kind name ofType { kind name } } } } }",
     )
   let data = get_data(result)
   let type_obj = find_field(data, "__type")
