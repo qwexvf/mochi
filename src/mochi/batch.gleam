@@ -10,7 +10,6 @@ import gleam/result
 import gleam/string
 import mochi/executor.{type ExecutionResult}
 import mochi/internal/ast
-import mochi/parser
 import mochi/schema.{type ExecutionContext, type Schema}
 
 /// Execute a list of zero-argument functions in parallel using Erlang processes.
@@ -327,7 +326,7 @@ fn execute_single_request(
 ) -> ExecutionResult {
   let variables = option.unwrap(req.variables, dict.new())
 
-  case executor.get_or_parse(schema_def, req.query) {
+  case executor.prepare(schema_def, req.query) {
     Ok(document) ->
       execute_with_operation_name(
         schema_def,
@@ -337,31 +336,12 @@ fn execute_single_request(
         variables,
         req.operation_name,
       )
-    Error(parse_error) ->
-      executor.ExecutionResult(
-        data: None,
-        errors: [
-          executor.ValidationError(
-            "Parse error: " <> format_parse_error(parse_error),
-            [],
-            location: None,
-          ),
-        ],
-        deferred: [],
-      )
+    Error(result) -> result
   }
 }
 
 fn has_errors(result: ExecutionResult) -> Bool {
   !list.is_empty(result.errors)
-}
-
-fn format_parse_error(error: parser.ParseError) -> String {
-  case error {
-    parser.LexError(_) -> "Lexer error"
-    parser.UnexpectedToken(expected, _, _) -> "Expected " <> expected
-    parser.UnexpectedEOF(expected) -> "Unexpected EOF, expected " <> expected
-  }
 }
 
 // ============================================================================

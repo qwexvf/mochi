@@ -13,6 +13,7 @@ import mochi/schema.{
   type ExecutionContext, type FieldDefinition, type FieldType, type ObjectType,
   type ResolverInfo, type Schema,
 }
+import mochi/security
 import mochi/selection
 import mochi/types as t
 
@@ -1018,5 +1019,6 @@ pub fn build(builder: SchemaBuilder) -> Schema {
   schema.Schema(
     ..with_directives,
     document_cache: option.Some(document_cache.new()),
+    security: option.Some(security.default_config()),
   )
 }

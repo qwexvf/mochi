@@ -49,9 +49,18 @@ fn build_test_schema() -> schema.Schema {
       fn(_args, _ctx) { Ok(User("1", "Alice", 30)) },
     )
 
+  let greet_query =
+    query.query_with_args(
+      "greet",
+      [query.arg("name", schema.string_type())],
+      schema.string_type(),
+      fn(_args, _ctx) { Ok("hello") },
+    )
+
   query.new()
   |> query.add_query(user_query)
   |> query.add_query(user_by_id_query)
+  |> query.add_query(greet_query)
   |> query.add_type(user_type)
   |> query.build
 }
@@ -253,7 +262,7 @@ pub fn missing_required_variable_causes_error_test() {
 pub fn missing_optional_variable_is_ok_test() {
   let test_schema = build_test_schema()
   // $name is nullable String, not passed → should be fine
-  let query_str = "query GetUser($name: String) { user { id } }"
+  let query_str = "query Greet($name: String) { greet(name: $name) }"
   let result =
     executor.execute_query_with_variables(test_schema, query_str, dict.new())
   should.equal(result.errors, [])

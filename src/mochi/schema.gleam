@@ -39,6 +39,7 @@ import gleam/string
 import mochi/args
 import mochi/dataloader.{type DataLoader}
 import mochi/document_cache
+import mochi/security
 
 // Direct FFI call to avoid import cycle with telemetry module
 @external(erlang, "mochi_time_ffi", "monotonic_time_ns")
@@ -101,6 +102,8 @@ pub type Schema {
     types: Dict(String, TypeDefinition),
     directives: Dict(String, DirectiveDefinition),
     document_cache: Option(document_cache.DocumentCache),
+    /// Limits checked on every query before validation. None disables them.
+    security: Option(security.SecurityConfig),
   )
 }
 
@@ -785,7 +788,17 @@ pub fn schema() -> Schema {
     types: dict.new(),
     directives: dict.new(),
     document_cache: None,
+    security: Some(security.default_config()),
   )
+}
+
+/// Set the query limits (depth, aliases, expanded fields, ...) checked
+/// before every query. Use `security.no_limits()` to turn them off.
+pub fn with_security(
+  schema: Schema,
+  config: security.SecurityConfig,
+) -> Schema {
+  Schema(..schema, security: Some(config))
 }
 
 pub fn query(schema: Schema, query_type: ObjectType) -> Schema {

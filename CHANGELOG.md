@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- Query limits are on by default. `Schema` has a new `security` field, set to
+  `security.default_config()` by `query.build` and `schema.schema()`. Change it
+  with `schema.with_security`. `SecurityConfig` has a new `max_fields` field.
+- `execute_query`, `execute_query_with_variables`, `mochi.execute` and batch
+  requests now validate the query. Before, only `execute_query_with_context`
+  did, so queries with unknown directives or unused variables, which the spec
+  rejects, used to run.
+- `executor.get_or_parse` no longer adds to the document cache. Use
+  `executor.prepare` to parse, check and validate a query.
+
+### Fixed
+
+- A fragment that spreads itself (`fragment A on T { ...A }`) made execution
+  loop forever.
+- Fragments that spread each other twice made validation and execution take
+  exponential time.
+- The validator rejected fragments on interface and union types, and reported
+  variables used only in directive arguments as unused.
+
 ## 3.0.0
 
 Selection projection — resolvers can read the client's field selection and

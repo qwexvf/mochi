@@ -413,7 +413,7 @@ pub fn directive_without_handler_passes_through_test() {
 // Unknown Directive (not in schema)
 // ============================================================================
 
-pub fn unknown_directive_passes_through_test() {
+pub fn unknown_directive_is_rejected_test() {
   let schema_def = build_uppercase_schema()
   let query_str =
     "
@@ -425,10 +425,11 @@ pub fn unknown_directive_passes_through_test() {
     }
     "
 
-  // Unknown directives should be lenient and pass through
+  // The spec (KnownDirectives) requires rejecting directives the schema
+  // does not define.
   let result = executor.execute_query(schema_def, query_str)
-  should.be_true(option.is_some(result.data))
-  should.equal(result.errors, [])
+  should.be_true(option.is_none(result.data))
+  should.be_false(list.is_empty(result.errors))
 }
 
 // ============================================================================

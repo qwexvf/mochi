@@ -84,6 +84,7 @@ fn test_schema() -> schema.Schema {
     ]),
     directives: dict.new(),
     document_cache: None,
+    security: None,
   )
 }
 

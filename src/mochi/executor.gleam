@@ -19,6 +19,7 @@ import mochi/internal/lexer
 import mochi/introspection
 import mochi/parser
 import mochi/schema
+import mochi/security
 import mochi/telemetry
 import mochi/types
 import mochi/validation
@@ -2301,30 +2302,84 @@ pub fn execute_query_with_variables(
   variables: Dict(String, Dynamic),
 ) -> ExecutionResult {
   let ctx = schema.execution_context(types.to_dynamic(dict.new()))
-  case get_or_parse(schema_def, query) {
+  case prepare(schema_def, query) {
     Ok(document) -> execute(schema_def, document, None, ctx, variables)
-    Error(error) -> {
-      let loc = case error {
-        parser.UnexpectedToken(_, _, pos) -> Some(#(pos.line, pos.column))
-        _ -> None
-      }
-      validation_error_at("Parse error: " <> format_parse_error(error), [], loc)
-    }
+    Error(result) -> result
   }
 }
 
+/// Parse a query, check the schema's limits and validate it. Only documents
+/// that pass are cached, so a cache hit needs no further checks.
+pub fn prepare(
+  schema_def: schema.Schema,
+  query: String,
+) -> Result(ast.Document, ExecutionResult) {
+  case get_cached(schema_def, query) {
+    Ok(doc) -> Ok(doc)
+    Error(_) ->
+      case parser.parse(query) {
+        Error(error) -> Error(parse_error_result(error))
+        Ok(document) -> {
+          use document <- result.map(
+            check_document(schema_def, document)
+            |> result.map_error(fn(errors) {
+              ExecutionResult(data: None, errors: errors, deferred: [])
+            }),
+          )
+          cache_put(schema_def, query, document)
+          document
+        }
+      }
+  }
+}
+
+/// Return a cached document or parse the query. The result is not checked
+/// against limits or validated; use `prepare` before executing client input.
 pub fn get_or_parse(
   schema_def: schema.Schema,
   query: String,
 ) -> Result(ast.Document, parser.ParseError) {
   case get_cached(schema_def, query) {
     Ok(doc) -> Ok(doc)
-    Error(_) -> {
-      use doc <- result.map(parser.parse(query))
-      cache_put(schema_def, query, doc)
-      doc
-    }
+    Error(_) -> parser.parse(query)
   }
+}
+
+fn parse_error_result(error: parser.ParseError) -> ExecutionResult {
+  let loc = case error {
+    parser.UnexpectedToken(_, _, pos) -> Some(#(pos.line, pos.column))
+    _ -> None
+  }
+  validation_error_at("Parse error: " <> format_parse_error(error), [], loc)
+}
+
+// Limits run before validation: validation also expands fragment spreads,
+// and the limits are what bound that work.
+fn check_document(
+  schema_def: schema.Schema,
+  document: ast.Document,
+) -> Result(ast.Document, List(ExecutionError)) {
+  let limits = case schema_def.security {
+    None -> Ok(Nil)
+    Some(config) ->
+      case security.validate(document, config) {
+        Ok(_) -> Ok(Nil)
+        Error(e) ->
+          Error([ValidationError(security.error_message(e), [], location: None)])
+      }
+  }
+  use _ <- result.try(limits)
+  validation.validate_located(document, schema_def)
+  |> result.map_error(fn(located) {
+    list.map(located, fn(le) {
+      let #(err, loc) = le
+      ValidationError(
+        message: validation.format_error(err),
+        path: [],
+        location: loc,
+      )
+    })
+  })
 }
 
 fn get_cached(
@@ -2391,8 +2446,8 @@ pub fn execute_query_with_context(
           emit_telemetry(ctx, schema.SchemaValidationStart)
           let validation_start = telemetry.get_timestamp_ns()
 
-          case validation.validate_located(document, schema_def) {
-            Ok(_validated_doc) -> {
+          case check_document(schema_def, document) {
+            Ok(_checked_doc) -> {
               let validation_duration =
                 telemetry.get_timestamp_ns() - validation_start
               emit_telemetry(
@@ -2414,16 +2469,11 @@ pub fn execute_query_with_context(
                   validation_duration,
                 ),
               )
-              let errors =
-                list.map(validation_errors, fn(le) {
-                  let #(err, loc) = le
-                  ValidationError(
-                    message: validation.format_error(err),
-                    path: [],
-                    location: loc,
-                  )
-                })
-              ExecutionResult(data: None, errors: errors, deferred: [])
+              ExecutionResult(
+                data: None,
+                errors: validation_errors,
+                deferred: [],
+              )
             }
           }
         }

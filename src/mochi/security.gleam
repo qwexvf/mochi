@@ -6,6 +6,8 @@ import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set.{type Set}
+import gleam/string
 import mochi/internal/ast
 
 // ============================================================================
@@ -18,6 +20,9 @@ pub type SecurityConfig {
     max_complexity: Option(Int),
     max_aliases: Option(Int),
     max_root_fields: Option(Int),
+    /// Fields after expanding every fragment spread. Bounds the work of
+    /// queries that reuse fragments to grow exponentially.
+    max_fields: Option(Int),
   )
 }
 
@@ -28,6 +33,7 @@ pub fn default_config() -> SecurityConfig {
     max_complexity: Some(1000),
     max_aliases: Some(50),
     max_root_fields: Some(20),
+    max_fields: Some(5000),
   )
 }
 
@@ -38,6 +44,7 @@ pub fn no_limits() -> SecurityConfig {
     max_complexity: None,
     max_aliases: None,
     max_root_fields: None,
+    max_fields: None,
   )
 }
 
@@ -50,6 +57,8 @@ pub type SecurityError {
   ComplexityLimitExceeded(complexity: Int, max: Int)
   AliasLimitExceeded(count: Int, max: Int)
   RootFieldLimitExceeded(count: Int, max: Int)
+  FieldLimitExceeded(count: Int, max: Int)
+  FragmentCycle
 }
 
 pub fn error_message(error: SecurityError) -> String {
@@ -74,6 +83,12 @@ pub fn error_message(error: SecurityError) -> String {
       <> int.to_string(count)
       <> " root fields, exceeding maximum of "
       <> int.to_string(max)
+    FieldLimitExceeded(count, max) ->
+      "Query has "
+      <> int.to_string(count)
+      <> " fields after expanding fragments, exceeding maximum of "
+      <> int.to_string(max)
+    FragmentCycle -> "Query contains a fragment cycle"
   }
 }
 
@@ -129,6 +144,17 @@ pub fn validate(
   document: ast.Document,
   config: SecurityConfig,
 ) -> Result(QueryAnalysis, SecurityError) {
+  // analyze expands every spread, so it must not see a cycle, and with
+  // fragments that spread each other twice it does exponential work. Count
+  // the expanded size first with a memoized walk that also finds cycles.
+  use field_count <- result.try(
+    expanded_field_count(document)
+    |> result.replace_error(FragmentCycle),
+  )
+  use _ <- result.try(case config.max_fields {
+    Some(max) if field_count > max -> Error(FieldLimitExceeded(field_count, max))
+    _ -> Ok(Nil)
+  })
   let analysis = analyze(document)
 
   // Check depth limit
@@ -204,9 +230,14 @@ fn calculate_depth(
       list.fold(selections, current_depth, fn(max_depth, selection) {
         let child_depth = case selection {
           ast.FieldSelection(field) -> {
-            case field.selection_set {
-              Some(ss) -> calculate_depth(ss, fragments, current_depth + 1)
-              None -> current_depth
+            // The standard introspection query nests ofType about 16 deep,
+            // so counting it would reject GraphiQL and codegen tools. Its
+            // size is still bounded by the field and complexity limits.
+            case field.selection_set, string.starts_with(field.name, "__") {
+              Some(_), True -> current_depth
+              Some(ss), False ->
+                calculate_depth(ss, fragments, current_depth + 1)
+              None, _ -> current_depth
             }
           }
           ast.FragmentSpread(spread) -> {
@@ -335,4 +366,84 @@ fn count_fields(
       }
     }
   })
+}
+
+// ============================================================================
+// Expanded size (memoized, cycle-safe)
+// ============================================================================
+
+type Walk {
+  Walk(memo: Dict(String, Int), active: Set(String))
+}
+
+/// Count fields across all operations as if every fragment spread were
+/// inlined. Each fragment is counted once, so the cost is linear in the
+/// document. Returns Error(Nil) when fragments spread each other in a cycle.
+pub fn expanded_field_count(document: ast.Document) -> Result(Int, Nil) {
+  let fragments = get_fragments(document)
+  get_operations(document)
+  |> list.try_fold(#(0, Walk(dict.new(), set.new())), fn(acc, op) {
+    let #(total, walk) = acc
+    use #(n, walk) <- result.map(selection_set_size(
+      get_operation_selection_set(op),
+      fragments,
+      walk,
+    ))
+    #(total + n, walk)
+  })
+  |> result.map(fn(acc) { acc.0 })
+}
+
+fn selection_set_size(
+  selection_set: ast.SelectionSet,
+  fragments: Dict(String, ast.Fragment),
+  walk: Walk,
+) -> Result(#(Int, Walk), Nil) {
+  list.try_fold(selection_set.selections, #(0, walk), fn(acc, selection) {
+    let #(total, walk) = acc
+    use #(n, walk) <- result.map(case selection {
+      ast.FieldSelection(field) ->
+        case field.selection_set {
+          Some(inner) ->
+            selection_set_size(inner, fragments, walk)
+            |> result.map(fn(r) { #(r.0 + 1, r.1) })
+          None -> Ok(#(1, walk))
+        }
+      ast.FragmentSpread(spread) -> fragment_size(spread.name, fragments, walk)
+      ast.InlineFragment(inline) ->
+        selection_set_size(inline.selection_set, fragments, walk)
+    })
+    #(total + n, walk)
+  })
+}
+
+fn fragment_size(
+  name: String,
+  fragments: Dict(String, ast.Fragment),
+  walk: Walk,
+) -> Result(#(Int, Walk), Nil) {
+  case dict.get(walk.memo, name), set.contains(walk.active, name) {
+    Ok(n), _ -> Ok(#(n, walk))
+    Error(_), True -> Error(Nil)
+    Error(_), False ->
+      case dict.get(fragments, name) {
+        // Undefined fragments are reported by validation.
+        Error(_) -> Ok(#(0, walk))
+        Ok(fragment) -> {
+          let walk = Walk(..walk, active: set.insert(walk.active, name))
+          use #(n, walk) <- result.map(selection_set_size(
+            fragment.selection_set,
+            fragments,
+            walk,
+          ))
+          #(
+            n,
+            Walk(
+              memo: dict.insert(walk.memo, name, n),
+              active: set.delete(walk.active, name),
+            ),
+          )
+        }
+      }
+  }
 }

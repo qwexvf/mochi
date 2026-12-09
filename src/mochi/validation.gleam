@@ -665,7 +665,9 @@ fn is_composite_type(schema: Schema, type_name: String) -> Bool {
     "Query" | "Mutation" | "Subscription" -> True
     _ ->
       case dict.get(schema.types, type_name) {
-        Ok(schema.ObjectTypeDef(_)) -> True
+        Ok(schema.ObjectTypeDef(_))
+        | Ok(schema.InterfaceTypeDef(_))
+        | Ok(schema.UnionTypeDef(_)) -> True
         _ -> False
       }
   }
@@ -812,6 +814,7 @@ fn validate_directives(
 ) -> ValidationContext {
   list.fold(directives, #(set.new(), ctx), fn(acc, directive) {
     let #(seen_set, ctx) = acc
+    let ctx = track_argument_variables(ctx, directive.arguments)
     let ctx = validate_single_directive(ctx, directive, location)
     case set.contains(seen_set, directive.name) {
       True ->
@@ -916,8 +919,7 @@ fn validate_defer_args(
     case arg.name {
       "if" ->
         case arg.value {
-          ast.BooleanValue(_) | ast.VariableValue(_) ->
-            track_value_variables(ctx, arg.value)
+          ast.BooleanValue(_) | ast.VariableValue(_) -> ctx
           _ ->
             add_error(
               ctx,
@@ -926,8 +928,7 @@ fn validate_defer_args(
         }
       "label" ->
         case arg.value {
-          ast.StringValue(_) | ast.VariableValue(_) ->
-            track_value_variables(ctx, arg.value)
+          ast.StringValue(_) | ast.VariableValue(_) -> ctx
           _ ->
             add_error(
               ctx,
@@ -946,7 +947,7 @@ fn validate_skip_include_args(
   let ctx =
     list.fold(directive.arguments, ctx, fn(ctx, arg) {
       case arg.name {
-        "if" -> track_value_variables(ctx, arg.value)
+        "if" -> ctx
         _ -> add_error(ctx, UnknownArgument("@" <> directive.name, arg.name))
       }
     })

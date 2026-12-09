@@ -625,15 +625,21 @@ let result = batch.execute_batch(schema, requests, config, ctx)
 
 ### Query Security (`mochi/security`)
 
-Limits for malicious or expensive queries. See module docs for full API.
+Limits for malicious or expensive queries. Every executor entry point checks them before validation, using `security.default_config()` unless the schema says otherwise: depth 10 (introspection fields are not counted), complexity 1000, 50 aliases, 20 root fields, and 5000 fields after expanding fragments.
 
 ```gleam
+import gleam/option.{Some}
+import mochi/schema
 import mochi/security
 
-case security.validate(document, security.default_config()) {
-  Ok(_) -> execute_query(document)
-  Error(err) -> error_response(err)
-}
+let schema =
+  my_schema
+  |> schema.with_security(
+    security.SecurityConfig(..security.default_config(), max_depth: Some(15)),
+  )
+
+// Or turn the limits off:
+let schema = my_schema |> schema.with_security(security.no_limits())
 ```
 
 ### Automatic Persisted Queries (`mochi/apq`)
